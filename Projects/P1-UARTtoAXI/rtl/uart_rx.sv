@@ -6,7 +6,7 @@ Product Family: Zynq-7000
 Board Name: Arty Z7-10
 
 Description:
-8N1 UART receiver built for a UART transmitter @ baud rate of 115200. 
+8N1 UART receiver built for a UART transmitter @ variable baud rate, default 115200. 
 - Variable oversampling with oversample max at the system clock (125MHz, ~1085X oversampling).
 - Receiving data sent LSB first 
 - FSM built for capturing a byte and then outputting said byte in-order.
@@ -28,11 +28,12 @@ module uart_rx#(
 // Cycles per tick; relative to params. The cool trick here is that (baud_rate*os_rate)/2 gives us accurate rounding to the nearest int (essentially to_int(sum+0.5), truncation)
 localparam int CPT = (f_clk + (baud_rate*os_rate)/2) / (baud_rate*os_rate); 
   
-typedef enum logic [1:0] {
-    IDLE = 2'b00,
-    START = 2'b01,
-    DATA = 2'b10,
-    STOP = 2'b11
+typedef enum logic [2:0] {
+    IDLE = 3'b000,
+    START = 3'b001,
+    DATA = 3'b010,
+    STOP = 3'b011,
+    WAIT_HIGH = 3'b100
 } state_t;
 
 // Tick Gen Counter
@@ -50,8 +51,8 @@ state_t n_state;
 logic valid_r;
 logic [7:0] out_byte_r;
 logic [7:0] shift_reg;
-logic rx_bit_r1;
-logic rx_s_bit; // synchronized rx bit
+(* ASYNC_REG = "TRUE" *) logic rx_bit_r1; 
+(* ASYNC_REG = "TRUE" *) logic rx_s_bit;  // synchronized rx bit
 
 // Tick Generator 
 always_ff @(posedge clk) begin
@@ -139,10 +140,19 @@ always_comb begin
                 n_state = DATA;
         end
         STOP: begin
-            if(tick_cnt == os_rate-1)
-                n_state = IDLE;
+            if(tick_cnt == os_rate-1) begin
+                if(rx_s_bit) 
+                    n_state = IDLE;
+                else    
+                    n_state = WAIT_HIGH;
+            end
             else
                 n_state = STOP;
+           
+        end
+        WAIT_HIGH: begin // Wait till the line comes back to '1' before going to idle, prevents lost bytes on poor stop bit or low line (garbage)
+            if(rx_s_bit) n_state = IDLE;
+            else n_state = WAIT_HIGH;
         end
         default: 
             n_state = IDLE;
